@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: creditguard-underwriting-api
+    runtime: python
+    plan: free
+    region: singapore
+    rootDir: server
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: ENVIRONMENT
+        value: production
+      - key: CORS_ORIGIN
+        value: "*"

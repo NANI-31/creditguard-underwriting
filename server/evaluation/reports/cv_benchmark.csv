@@ -1,0 +1,6 @@
+model,best_params,cv_pr_auc,cv_roc_auc,cv_brier,oof_tau_star,oof_tau_f2,oof_f2_at_tau_star,oof_profit_per_app_star,oof_profit_per_app_050,fit_seconds
+HistGradientBoosting,"{""clf__learning_rate"": 0.05, ""clf__max_iter"": 150, ""clf__max_leaf_nodes"": 31, ""clf__min_samples_leaf"": 40}",0.400494,0.863892,0.049028,0.17,0.11,0.501867,892.37,835.99,140.98
+RandomForest,"{""clf__max_depth"": 12, ""clf__min_samples_leaf"": 40}",0.398838,0.864115,0.049116,0.2,0.1,0.480814,891.63,831.83,110.34
+LogisticRegression_L1,"{""clf__C"": 0.25}",0.379762,0.855659,0.050018,0.19,0.07,0.468643,887.42,833.22,56.62
+LogisticRegression_L2,"{""clf__C"": 0.25}",0.379739,0.855668,0.05002,0.19,0.08,0.468308,887.4,833.28,18.28
+DecisionTree,"{""clf__max_depth"": 8, ""clf__min_samples_leaf"": 150}",0.379415,0.852553,0.049843,0.19,0.11,0.476828,888.49,837.27,17.96

@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# Large raw data & SQLite database (reproducible via server/evaluation/ingest_and_sql.py)
+server/data/raw/*.csv
+server/data/credit.db
+server/data/credit.db-*
+
+# Node / Client
+client/node_modules/
+client/dist/
+client/.vite/
+*.log

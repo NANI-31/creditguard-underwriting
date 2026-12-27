@@ -4,8 +4,8 @@ import { WarmupBanner } from "@/components/common/WarmupBanner";
 import { cn } from "@/lib/cn";
 
 const NAV_ITEMS = [
-  { id: "simulator", label: "Underwriting Simulator", icon: SlidersHorizontal },
-  { id: "benchmarks", label: "CV & Holdout Benchmarks", icon: BarChart3 },
+  { id: "simulator", label: "Underwriting Desk", icon: SlidersHorizontal },
+  { id: "benchmarks", label: "Model Benchmarks", icon: BarChart3 },
 ];
 
 export function AppShell({ activeView, onSelectView, optimalTau, modelName, children }) {
@@ -16,111 +16,132 @@ export function AppShell({ activeView, onSelectView, optimalTau, modelName, chil
     setMobileMenuOpen(false);
   };
 
-  const renderNavLinks = () => (
-    <div className="space-y-6">
-      <div>
-        <p className="px-3 text-[11px] font-semibold uppercase tracking-widest text-slate-400">
-          Workspace
-        </p>
-        <div className="mt-2 space-y-1">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeView === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleSelect(item.id)}
-                className={cn(
-                  "flex w-full cursor-pointer items-center gap-2.5 rounded-r-lg border-l-2 px-3 py-2 text-left text-sm font-medium transition",
-                  isActive
-                    ? "border-blue-400 bg-navy-light text-white"
-                    : "border-transparent text-slate-300 hover:bg-navy-light/60 hover:text-white",
-                )}
-              >
-                <Icon className="h-4 w-4 text-blue-400" />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-    </div>
-  );
-
-  const renderSidebarBody = () => (
-    <>
-      <div className="flex h-14 items-center gap-2.5 border-b border-white/10 px-5">
-        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-500 text-white shadow-sm">
-          <Landmark className="h-4 w-4" />
-        </div>
-        <div>
-          <span className="text-base font-bold tracking-tight text-white">CreditGuard</span>
-          <p className="text-[11px] font-semibold uppercase tracking-widest text-blue-300">
-            Risk Engine
-          </p>
-        </div>
-      </div>
-
-      <nav aria-label="Primary navigation" className="flex-1 overflow-y-auto px-3 py-5">
-        {renderNavLinks()}
-      </nav>
-
-      <div className="border-t border-white/10 p-4 space-y-2.5">
-        <div className="rounded-lg bg-navy-light/80 px-3 py-2.5">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-            Active Policy Cut-Off
-          </p>
-          <p className="mt-1 font-mono text-sm font-semibold text-white">
-            tau* = {Number(optimalTau ?? 0.17).toFixed(2)}
-          </p>
-          <p className="mt-0.5 text-xs text-slate-300">+$1,200 TN / -$5,000 FN</p>
-        </div>
-
-        <div className="px-1">
-          <p className="text-[11px] uppercase tracking-wide text-slate-400">Production Model</p>
-          <p className="truncate text-sm font-semibold text-white">
-            {modelName || "HistGradientBoosting"}
-          </p>
-        </div>
-      </div>
-    </>
-  );
+  const formattedTau = Number(optimalTau ?? 0.2).toFixed(2);
+  const activeModel = modelName || "RandomForest";
 
   return (
-    <div className="h-screen overflow-hidden bg-canvas text-ink">
-      <aside className="fixed inset-y-0 left-0 z-40 hidden w-60 flex-col bg-navy text-white lg:flex">
-        {renderSidebarBody()}
-      </aside>
+    <div className="min-h-screen bg-canvas text-ink">
+      <header className="sticky top-0 z-40 border-b border-stone-200/90 bg-white/90 backdrop-blur-md">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+          {/* Left: Brand Emblem */}
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-navy text-white shadow-xs ring-1 ring-navy/10">
+              <Landmark className="h-4.5 w-4.5 text-emerald-300" />
+            </div>
+            <div className="leading-tight">
+              <div className="flex items-center gap-2">
+                <span className="text-base font-bold tracking-tight text-ink">CreditGuard</span>
+                <span className="hidden rounded-full border border-teal-700/20 bg-teal-50/90 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-widest text-accent-strong sm:inline-flex">
+                  Desk
+                </span>
+              </div>
+              <p className="text-[11px] font-medium tracking-wide text-ink-muted">
+                Underwriting &amp; Risk Desk
+              </p>
+            </div>
+          </div>
 
-      {mobileMenuOpen ? (
-        <div className="fixed inset-0 z-50 lg:hidden">
-          <div
-            onClick={() => setMobileMenuOpen(false)}
-            className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs"
-          />
-          <aside className="fixed inset-y-0 left-0 flex w-64 flex-col bg-navy text-white shadow-2xl">
-            {renderSidebarBody()}
-          </aside>
+          {/* Center: Segmented Tab Switcher */}
+          <nav
+            aria-label="Primary navigation"
+            className="hidden items-center rounded-xl border border-stone-200/90 bg-elevated/70 p-1 md:flex"
+          >
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeView === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleSelect(item.id)}
+                  className={cn(
+                    "inline-flex cursor-pointer items-center gap-2 rounded-lg px-3.5 py-1.5 text-sm font-semibold transition",
+                    isActive
+                      ? "bg-surface text-ink shadow-xs ring-1 ring-stone-200/80"
+                      : "text-ink-muted hover:text-ink",
+                  )}
+                >
+                  <Icon className={cn("h-3.5 w-3.5", isActive ? "text-accent" : "text-ink-muted")} />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Right: Live Policy Chip + Mobile Menu Trigger */}
+          <div className="flex items-center gap-2.5">
+            <div className="hidden items-center gap-3 rounded-xl border border-stone-200/90 bg-canvas px-3 py-1.5 text-xs lg:flex">
+              <div className="flex items-center gap-1.5">
+                <span className="h-1.5 w-1.5 rounded-full bg-success" />
+                <span className="font-mono font-semibold tabular-nums text-ink">
+                  tau* = {formattedTau}
+                </span>
+              </div>
+              <span className="h-3.5 w-px bg-stone-200" aria-hidden="true" />
+              <span className="font-mono tabular-nums text-ink-muted">+₹12k / -₹50k</span>
+              <span className="h-3.5 w-px bg-stone-200" aria-hidden="true" />
+              <span className="max-w-28 truncate font-semibold text-accent-strong" title={activeModel}>
+                {activeModel}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
+              aria-expanded={mobileMenuOpen}
+              onClick={() => setMobileMenuOpen((prev) => !prev)}
+              className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-stone-200/90 bg-surface text-ink transition hover:bg-elevated md:hidden"
+            >
+              {mobileMenuOpen ? <X className="h-4.5 w-4.5" /> : <Menu className="h-4.5 w-4.5" />}
+            </button>
+          </div>
         </div>
-      ) : null}
 
-      <button
-        type="button"
-        aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
-        onClick={() => setMobileMenuOpen((prev) => !prev)}
-        className="fixed bottom-5 right-5 z-50 flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-navy text-white shadow-lg transition hover:bg-navy-light lg:hidden"
-      >
-        {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-      </button>
+        {/* Mobile Drawer / Tabs */}
+        {mobileMenuOpen ? (
+          <div className="border-t border-stone-200/90 bg-surface px-4 py-3 shadow-sm md:hidden">
+            <div className="flex flex-col gap-1.5">
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeView === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleSelect(item.id)}
+                    className={cn(
+                      "flex w-full cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-sm font-semibold transition",
+                      isActive
+                        ? "bg-elevated text-ink ring-1 ring-stone-200/90"
+                        : "text-ink-muted hover:bg-canvas hover:text-ink",
+                    )}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Icon className={cn("h-4 w-4", isActive ? "text-accent" : "text-ink-muted")} />
+                      <span>{item.label}</span>
+                    </span>
+                    {isActive ? (
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-accent">
+                        Active
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-200/90 bg-canvas px-3 py-2 text-xs">
+              <span className="font-mono font-semibold tabular-nums text-ink">
+                tau* = {formattedTau} · +₹12k / -₹50k
+              </span>
+              <span className="font-semibold text-accent-strong">{activeModel}</span>
+            </div>
+          </div>
+        ) : null}
+      </header>
 
-      <div className="flex h-full flex-col overflow-hidden lg:pl-60">
-        <WarmupBanner />
+      <WarmupBanner />
 
-        <div className="custom-scrollbar stable-scrollbar flex-1 overflow-y-auto overflow-x-hidden">
-          <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6">{children}</main>
-        </div>
-      </div>
+      <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">{children}</main>
     </div>
   );
 }

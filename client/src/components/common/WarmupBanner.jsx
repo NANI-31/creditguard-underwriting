@@ -35,14 +35,8 @@ export function WarmupBanner() {
   }
 
   return (
-    <div
-      className={
-        phase === "waking"
-          ? "border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800 sm:px-6"
-          : "border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900 sm:px-6"
-      }
-    >
-      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2">
+    <div className="border-b border-amber-300/70 bg-amber-50/90 px-4 py-2 text-xs text-amber-950 sm:px-6 sm:text-sm">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 font-medium">
           {phase === "waking" ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin text-warning" />

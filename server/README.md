@@ -42,7 +42,7 @@ app/main.py (FastAPI + CORS + health & underwriting routers)
 | Order | File | What to Look For |
 | :---: | :--- | :--- |
 | 1 | `requirements.txt` | Runtime & ML packages (`fastapi`, `uvicorn`, `pydantic`, `scikit-learn`, `joblib`, `pandas`, `numpy`). |
-| 2 | `app/core/constants.py` | `UNIT_YIELD_TN_USD` (`$1,200`), `UNIT_LOSS_FN_USD` (`$5,000`), `PRIME_MAX_PD` / `STANDARD_MAX_PD` / `SUBPRIME_MAX_PD`, and `RiskTier` / `UnderwritingDecision` enums. |
+| 2 | `app/core/constants.py` | `UNIT_YIELD_TN_INR` (`₹12,000`), `UNIT_LOSS_FN_INR` (`₹50,000`), `PRIME_MAX_PD` / `STANDARD_MAX_PD` / `SUBPRIME_MAX_PD`, and `RiskTier` / `UnderwritingDecision` enums. |
 | 3 | `app/core/config.py` | `SERVER_ROOT`, `MODEL_PATH`, `METRICS_PATH`, `DB_PATH`, and `Settings` (`cors_origins_list`, `settings` singleton). |
 | 4 | `app/main.py` | Instantiates `app = FastAPI(...)`, registers CORS middleware, and mounts `health_router` and `underwriting_router`. |
 
@@ -71,13 +71,13 @@ app/main.py (FastAPI + CORS + health & underwriting routers)
 ---
 
 ### Stage 4 — SQLite Cohort ETL, Training & Verification (`evaluation/`)
-*Goal: See how the `150,000`-row dataset is stratified, benchmarked across 5 models, threshold-optimized for `tau*`, and verified.*
+*Goal: See how the `150,000`-row dataset is stratified, benchmarked across 4 models (`LogisticRegression_L1`, `LogisticRegression_L2`, `DecisionTree`, `RandomForest`), threshold-optimized for `tau*`, and verified.*
 
 | Order | File | What to Look For |
 | :---: | :--- | :--- |
 | 11 | `sql/credit_features.sql` | SQLite CTEs, `NTILE(10)` age/income deciles, and high-risk delinquency cohort queries. |
 | 12 | `evaluation/ingest_and_sql.py` | Loads `data/raw/cs-training.csv` into `data/credit.db` and exports cohort CSV/JSON summaries. |
-| 13 | `evaluation/train.py` | Freezes `80/20` stratified holdout (`split_manifest.json`), runs 5-fold CV, sweeps `tau* = 0.17`, and writes `models/credit_underwriter.joblib`. |
+| 13 | `evaluation/train.py` | Freezes `80/20` stratified holdout (`split_manifest.json`), runs 5-fold CV, sweeps `tau* = 0.20`, and writes `models/credit_underwriter.joblib`. |
 | 14 | `evaluation/verify_system.py` | Asserts zero train/holdout overlap, `np.isclose` joblib reload parity, and `TestClient` `/health`, `/presets`, `/score-application`, and HTTP `422` checks. |
 
 ---

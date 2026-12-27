@@ -45,7 +45,7 @@ class BorrowerApplication(BaseModel):
         ge=0.0,
         le=10000000.0,
         validation_alias=AliasChoices("monthly_income", "MonthlyIncome"),
-        description="Gross monthly income in USD (nullable).",
+        description="Gross monthly income in INR (nullable).",
     )
     open_credit_lines: int = Field(
         ...,
@@ -104,11 +104,13 @@ class ScoringResponse(BaseModel):
     optimal_threshold: float
     decision: Literal["APPROVE", "DECLINE"]
     risk_tier: Literal["PRIME", "STANDARD", "SUBPRIME", "HIGH_RISK"]
-    expected_profit_usd: float
-    expected_loss_usd: float
-    expected_yield_usd: float
+    expected_profit_inr: float
+    expected_loss_inr: float
+    expected_yield_inr: float
     model_name: str
     key_risk_drivers: list[str]
+    persisted_to_db: bool = False
+    audit_log_id: Optional[int] = None
 
 
 class HealthResponse(BaseModel):
@@ -118,6 +120,35 @@ class HealthResponse(BaseModel):
     model_loaded: bool
     model_name: str
     optimal_threshold: float
+    mysql_connected: bool = False
+
+
+class AuditLogEntry(BaseModel):
+    """Persisted borrower underwriting decision stored in TiDB/MySQL."""
+
+    id: int
+    created_at: str
+    age: int
+    revolving_utilization: float
+    debt_ratio: float
+    monthly_income: Optional[float] = None
+    past_due_90_plus: int
+    default_probability: float
+    threshold_used: float
+    decision: str
+    risk_tier: str
+    expected_profit_inr: float
+    model_name: str
+
+
+class AuditLogsResponse(BaseModel):
+    """Recent underwriting decisions fetched from TiDB/MySQL."""
+
+    mysql_connected: bool
+    db_backend: str
+    database: str
+    total_logged: int
+    logs: list[AuditLogEntry]
 
 
 class PresetBorrower(BaseModel):

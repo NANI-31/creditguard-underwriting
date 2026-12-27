@@ -1,6 +1,6 @@
 # CreditGuard — Cost-Sensitive Credit Default & Expected-Loss Underwriting Platform
 
-CreditGuard is a standalone, end-to-end consumer credit underwriting system built on the **Give Me Some Credit** dataset (`150,000` borrowers, `6.68%` baseline 2-year severe delinquency rate). Instead of using a naive `0.50` classification cut-off, CreditGuard optimizes an asymmetric underwriting cost matrix (**FN Default Loss = -\$5,000** vs. **FP Lost Interest Yield = -\$1,200** / **TN Yield = +\$1,200**) to maximize net portfolio profit and recall-weighted `F2`.
+CreditGuard is a standalone, end-to-end consumer credit underwriting system built on the **Give Me Some Credit** dataset (`150,000` borrowers, `6.68%` baseline 2-year severe delinquency rate). Instead of using a naive `0.50` classification cut-off, CreditGuard optimizes an asymmetric underwriting cost matrix on a standard `₹1,00,000` loan (**FN Default Loss = -₹50,000** vs. **FP Lost Interest Yield = -₹12,000** / **TN Yield = +₹12,000**) to maximize net portfolio profit, Recall, and `F1`.
 
 ## Architecture & Project Structure
 
@@ -24,6 +24,7 @@ CreditGuard is a standalone, end-to-end consumer credit underwriting system buil
 │       │   │   └── Card.jsx                 # Surface Card, CardTitle & CardDescription
 │       │   └── underwriting/
 │       │       ├── ApplicationControls.jsx
+│       │       ├── AuditLogPanel.jsx
 │       │       ├── BenchmarkDashboard.jsx
 │       │       ├── DecisionSummary.jsx
 │       │       └── PresetSelector.jsx
@@ -48,10 +49,10 @@ CreditGuard is a standalone, end-to-end consumer credit underwriting system buil
 │   │   │   ├── __init__.py
 │   │   │   ├── deps.py                      # FastAPI Depends(get_scoring_service) injector
 │   │   │   ├── routes_health.py             # GET /health
-│   │   │   └── routes_underwriting.py       # GET /presets, POST /score-application
+│   │   │   └── routes_underwriting.py       # GET /presets, POST /score-application, GET /audit-logs
 │   │   ├── core/
 │   │   │   ├── __init__.py
-│   │   │   ├── config.py                    # Canonical paths & Settings singleton
+│   │   │   ├── config.py                    # Canonical paths, .env loader & Settings singleton
 │   │   │   └── constants.py                 # Unit economics, risk-tier cut-offs & StrEnums
 │   │   ├── ml/
 │   │   │   ├── __init__.py
@@ -61,6 +62,7 @@ CreditGuard is a standalone, end-to-end consumer credit underwriting system buil
 │   │   │   └── underwriting.py              # Pydantic v2 validation schemas
 │   │   └── services/
 │   │       ├── __init__.py
+│   │       ├── mysql_store.py               # PyMySQL + TLS helper for TiDB Cloud audit logging
 │   │       └── scoring_service.py           # ScoringService, joblib loader & presets service
 │   ├── data/
 │   │   └── raw/                             # cs-training.csv (gitignored; 150,000 rows)
@@ -82,9 +84,11 @@ CreditGuard is a standalone, end-to-end consumer credit underwriting system buil
 │   │       ├── sql_risk_flag_cohorts.csv
 │   │       └── threshold_sweep.csv
 │   ├── models/
-│   │   └── credit_underwriter.joblib        # Winning HistGradientBoosting pipeline + tau* bundle
+│   │   └── credit_underwriter.joblib        # Winning RandomForest pipeline + tau* bundle
 │   ├── sql/
-│   │   └── credit_features.sql              # SQLite CTEs, NTILE(10) deciles, PERCENT_RANK & risk cohorts
+│   │   ├── credit_features.sql              # SQLite CTEs, NTILE(10) deciles, PERCENT_RANK & risk cohorts
+│   │   └── credit_features_mysql.sql        # TiDB Cloud / MySQL 8.0 warehouse & cohort views
+│   ├── .env.example                         # TIDB_* environment variable template
 │   └── requirements.txt
 ├── .gitignore
 └── README.md
@@ -105,33 +109,32 @@ Using `sql/credit_features.sql` on `150,000` raw applications (`10,026` defaults
 
 ## 5-Fold Stratified Cross-Validation Benchmark (120,000 Training Rows)
 
-All models share the same leakage-safe `ColumnTransformer` + `Pipeline` (`SimpleImputer(strategy="median", add_indicator=True)` + `StandardScaler`), tuned via `GridSearchCV` on `StratifiedKFold(n_splits=5)` after freezing the `20%` (`30,000`-row) holdout split:
+All models share the same leakage-safe `ColumnTransformer` + `Pipeline` (`SimpleImputer(strategy="median", add_indicator=True)` + `StandardScaler`), tuned via `GridSearchCV` (`refit="f1"`) on `StratifiedKFold(n_splits=5)` after freezing the `20%` (`30,000`-row) holdout split:
 
-| Model Family | CV PR-AUC | CV ROC-AUC | CV Brier | OOF Optimal `tau*` | OOF `F2 @ tau*` | OOF Profit / App (`tau*` vs. `0.50`) |
+| Model Family | CV Accuracy (0.50) | CV F1 (0.50) | OOF Optimal `tau*` | OOF `F1 @ tau*` | OOF `Recall @ tau*` | OOF Profit / App (`tau*` vs. `0.50`) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **HistGradientBoosting** | **0.4005** | 0.8639 | **0.0490** | **0.17** | **0.5019** | **\$892.37** vs. \$835.99 |
-| RandomForest | 0.3988 | **0.8641** | 0.0491 | 0.20 | 0.4808 | \$891.63 vs. \$831.83 |
-| LogisticRegression_L1 | 0.3798 | 0.8557 | 0.0500 | 0.19 | 0.4686 | \$887.42 vs. \$833.22 |
-| LogisticRegression_L2 | 0.3797 | 0.8557 | 0.0500 | 0.19 | 0.4683 | \$887.40 vs. \$833.28 |
-| DecisionTree | 0.3794 | 0.8526 | 0.0498 | 0.19 | 0.4768 | \$888.49 vs. \$837.27 |
+| **RandomForest** | **0.9368** | 0.2587 | **0.20** | **0.4408** | 0.5118 | **₹8,916.33** vs. ₹8,318.28 |
+| LogisticRegression_L2 | 0.9367 | 0.2665 | 0.17 | 0.4297 | **0.5286** | ₹8,874.88 vs. ₹8,335.22 |
+| LogisticRegression_L1 | 0.9367 | 0.2667 | 0.17 | 0.4296 | **0.5286** | ₹8,874.48 vs. ₹8,335.73 |
+| DecisionTree | 0.9364 | **0.2809** | 0.20 | 0.4311 | 0.4940 | ₹8,866.95 vs. ₹8,366.58 |
 
 ## Untouched 20% Holdout Evaluation (30,000 Borrowers)
 
-Evaluated **once** on the frozen `30,000`-borrower holdout set using the winning `HistGradientBoosting` pipeline (`PR-AUC = 0.4041`, `ROC-AUC = 0.8684`, `Brier = 0.0488`):
+Evaluated **once** on the frozen `30,000`-borrower holdout set using the winning `RandomForest` pipeline:
 
-| Underwriting Policy | Decision Threshold | Precision | Recall | F2 Score | Approval Rate | Net Portfolio Profit | Profit / Applicant | Asymmetric Cost |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Cost-Optimal (`tau*`)** | **0.17** | 0.3607 | **0.5661** | **0.5082** | 89.51% | **\$26,829,600** | **\$894.32** | **\$6,764,400** |
-| Naive Default (`0.50`) | 0.50 | 0.6013 | 0.1880 | 0.2180 | 97.91% | \$25,154,000 | \$838.47 | \$8,440,000 |
-| **Policy Lift (`tau*` vs `0.50`)** | **-0.33** | -0.2406 | **+0.3781** | **+0.2902** | -8.40% | **+\$1,675,600** | **+\$55.85** | **-\$1,675,600** |
+| Underwriting Policy | Decision Threshold | Accuracy | Precision | Recall | F1 Score | Approval Rate | Net Portfolio Profit | Profit / Applicant | Asymmetric Cost |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Cost-Optimal (`tau*`)** | **0.20** | 0.9138 | 0.3893 | **0.5087** | **0.4411** | 91.27% | **₹26,74,90,000** | **₹8,916.33** | **₹6,84,50,000** |
+| Naive Default (`0.50`) | 0.50 | **0.9371** | **0.6081** | 0.1656 | 0.2603 | 98.18% | ₹24,97,22,000 | ₹8,324.07 | ₹8,62,18,000 |
+| **Policy Lift (`tau*` vs `0.50`)** | **-0.30** | -0.0233 | -0.2188 | **+0.3431** | **+0.1808** | -6.91% | **+₹1,77,68,000** | **+₹592.26** | **-₹1,77,68,000** |
 
-## Canonical Borrower Presets (Live Model Output at `tau* = 0.17`)
+## Canonical Borrower Presets (Live Model Output at `tau* = 0.20`)
 
-| Preset Archetype | Default Probability (`PD`) | Decision (`tau* = 0.17`) | Risk Tier | Expected EV / Loan |
+| Preset Archetype | Default Probability (`PD`) | Decision (`tau* = 0.20`) | Risk Tier | Expected EV / Loan |
 | :--- | :---: | :---: | :---: | :---: |
-| Prime Low-Risk | `1.05%` (`0.010476`) | `APPROVE` | `PRIME` | `+$1,135.05` |
-| Borderline High-DTI | `12.66%` (`0.126563`) | `APPROVE` | `STANDARD` | `+$415.31` |
-| Severe Delinquency | `78.58%` (`0.785841`) | `DECLINE` | `HIGH_RISK` | `-\$3,672.22` |
+| Prime Low-Risk | `1.33%` (`0.013257`) | `APPROVE` | `PRIME` | `+₹11,178.09` |
+| Borderline High-DTI | `12.47%` (`0.124652`) | `APPROVE` | `STANDARD` | `+₹4,271.58` |
+| Severe Delinquency | `68.86%` (`0.688630`) | `DECLINE` | `HIGH_RISK` | `-₹30,695.07` |
 
 ## Reproducing & Running the Platform
 
@@ -140,8 +143,10 @@ Evaluated **once** on the frozen `30,000`-borrower holdout set using the winning
 cd server
 pip install -r requirements.txt
 
-# 2. Ingest cs-training.csv into SQLite & build cohort feature views
+# 2. Ingest cs-training.csv into SQLite (& optionally sync 150k rows + views to TiDB Cloud MySQL)
 python -m evaluation.ingest_and_sql
+# Optional TiDB / MySQL sync (requires TIDB_* vars in server/.env):
+python -m evaluation.ingest_and_sql --mysql
 
 # 3. Train, benchmark, optimize tau*, and evaluate untouched 20% holdout
 python -u -m evaluation.train

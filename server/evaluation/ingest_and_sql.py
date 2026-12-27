@@ -1,5 +1,6 @@
 """Ingest Give Me Some Credit CSV into SQLite and build analytical cohort features."""
 
+import argparse
 import json
 import sqlite3
 import sys
@@ -11,7 +12,16 @@ SERVER_ROOT = Path(__file__).resolve().parents[1]
 if str(SERVER_ROOT) not in sys.path:
     sys.path.insert(0, str(SERVER_ROOT))
 
-from app.core.config import DB_PATH, RAW_CSV_PATH, REPORTS_DIR, SQL_PATH
+from app.core.config import (
+    DB_PATH,
+    MYSQL_SQL_PATH,
+    RAW_CSV_PATH,
+    REPORTS_DIR,
+    SQL_PATH,
+    TIDB_DATABASE,
+    is_mysql_configured,
+)
+from app.services.mysql_store import ensure_audit_table, get_mysql_connection
 
 
 def ingest_and_build_features() -> dict:
@@ -89,7 +99,109 @@ def ingest_and_build_features() -> dict:
     return summary
 
 
+def sync_warehouse_to_mysql(df_raw: pd.DataFrame, batch_size: int = 5000) -> dict:
+    """Upload raw_borrowers in batches and execute credit_features_mysql.sql in TiDB/MySQL."""
+    if not is_mysql_configured():
+        raise RuntimeError("TiDB/MySQL env vars missing; set TIDB_HOST, TIDB_USER, TIDB_PASSWORD.")
+
+    ensure_audit_table()
+    safe_db = TIDB_DATABASE.replace("`", "")
+    conn = get_mysql_connection(use_database=False)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(f"CREATE DATABASE IF NOT EXISTS `{safe_db}`;")
+            cur.execute(f"USE `{safe_db}`;")
+            cur.execute("DROP TABLE IF EXISTS raw_borrowers;")
+            cur.execute(
+                """
+                CREATE TABLE raw_borrowers (
+                    borrower_id INT PRIMARY KEY,
+                    SeriousDlqin2yrs INT NOT NULL,
+                    RevolvingUtilizationOfUnsecuredLines DOUBLE NULL,
+                    age INT NULL,
+                    `NumberOfTime30-59DaysPastDueNotWorse` INT NULL,
+                    DebtRatio DOUBLE NULL,
+                    MonthlyIncome DOUBLE NULL,
+                    NumberOfOpenCreditLinesAndLoans INT NULL,
+                    NumberOfTimes90DaysLate INT NULL,
+                    NumberRealEstateLoansOrLines INT NULL,
+                    `NumberOfTime60-89DaysPastDueNotWorse` INT NULL,
+                    NumberOfDependents INT NULL
+                );
+                """
+            )
+
+            insert_sql = """
+                INSERT INTO raw_borrowers (
+                    borrower_id,
+                    SeriousDlqin2yrs,
+                    RevolvingUtilizationOfUnsecuredLines,
+                    age,
+                    `NumberOfTime30-59DaysPastDueNotWorse`,
+                    DebtRatio,
+                    MonthlyIncome,
+                    NumberOfOpenCreditLinesAndLoans,
+                    NumberOfTimes90DaysLate,
+                    NumberRealEstateLoansOrLines,
+                    `NumberOfTime60-89DaysPastDueNotWorse`,
+                    NumberOfDependents
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
+            """
+            cols = [
+                "borrower_id",
+                "SeriousDlqin2yrs",
+                "RevolvingUtilizationOfUnsecuredLines",
+                "age",
+                "NumberOfTime30-59DaysPastDueNotWorse",
+                "DebtRatio",
+                "MonthlyIncome",
+                "NumberOfOpenCreditLinesAndLoans",
+                "NumberOfTimes90DaysLate",
+                "NumberRealEstateLoansOrLines",
+                "NumberOfTime60-89DaysPastDueNotWorse",
+                "NumberOfDependents",
+            ]
+            clean_df = df_raw[cols].astype(object).where(pd.notnull(df_raw[cols]), None)
+            rows = list(clean_df.itertuples(index=False, name=None))
+            for start in range(0, len(rows), batch_size):
+                cur.executemany(insert_sql, rows[start : start + batch_size])
+
+            mysql_script = MYSQL_SQL_PATH.read_text(encoding="utf-8")
+            for raw_stmt in mysql_script.split(";"):
+                lines = [
+                    ln for ln in raw_stmt.splitlines() if ln.strip() and not ln.strip().startswith("--")
+                ]
+                stmt = "\n".join(lines).strip()
+                if stmt:
+                    cur.execute(stmt)
+
+            cur.execute("SELECT COUNT(*) AS cnt FROM credit_features;")
+            feature_count = int((cur.fetchone() or {"cnt": 0})["cnt"])
+            cur.execute("SELECT COUNT(*) AS cnt FROM v_cohort_age_decile;")
+            age_decile_count = int((cur.fetchone() or {"cnt": 0})["cnt"])
+            cur.execute("SELECT COUNT(*) AS cnt FROM v_cohort_risk_flags;")
+            risk_cohort_count = int((cur.fetchone() or {"cnt": 0})["cnt"])
+
+        return {
+            "database": TIDB_DATABASE,
+            "raw_rows_uploaded": len(rows),
+            "credit_features_rows": feature_count,
+            "age_decile_cohorts": age_decile_count,
+            "risk_flag_cohorts": risk_cohort_count,
+        }
+    finally:
+        conn.close()
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Ingest CreditGuard CSV to SQLite and optionally TiDB/MySQL.")
+    parser.add_argument(
+        "--mysql",
+        action="store_true",
+        help="Also upload raw_borrowers and build cohort tables/views in configured TiDB/MySQL.",
+    )
+    args = parser.parse_args()
+
     result = ingest_and_build_features()
     print("SQLite ingestion & feature engineering complete:")
     print(f"  Total rows: {result['total_rows']:,}")
@@ -97,3 +209,12 @@ if __name__ == "__main__":
     print(f"  age==0:     {result['age_zero_count']}")
     print(f"  Null Income:{result['missing_income_count']:,}")
     print(f"  96/98 Codes:{result['special_delinq_96_98_count']}")
+
+    if args.mysql:
+        raw_df = pd.read_csv(RAW_CSV_PATH)
+        if "Unnamed: 0" in raw_df.columns:
+            raw_df = raw_df.rename(columns={"Unnamed: 0": "borrower_id"})
+        elif "borrower_id" not in raw_df.columns:
+            raw_df.insert(0, "borrower_id", range(1, len(raw_df) + 1))
+        mysql_res = sync_warehouse_to_mysql(raw_df)
+        print("TiDB/MySQL warehouse sync complete:", mysql_res)

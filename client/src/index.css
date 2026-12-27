@@ -1,27 +1,31 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-  --color-canvas: #f4f6fb;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-serif: "Instrument Serif", Georgia, Cambria, "Times New Roman", serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-canvas: #faf8f5;
   --color-surface: #ffffff;
-  --color-elevated: #eef2f7;
-  --color-navy: #071a33;
-  --color-navy-light: #0e294b;
-  --color-ink: #0f172a;
-  --color-ink-muted: #475569;
-  --color-accent: #2563eb;
-  --color-accent-strong: #1d4ed8;
-  --color-success: #059669;
-  --color-warning: #d97706;
-  --color-danger: #e11d48;
+  --color-elevated: #f2ede4;
+  --color-ink: #111c18;
+  --color-ink-muted: #4e5d56;
+  --color-accent: #0f766e;
+  --color-accent-strong: #0d5c56;
+  --color-navy: #0d231d;
+  --color-navy-light: #16362d;
+  --color-success: #047857;
+  --color-warning: #b45309;
+  --color-danger: #be123c;
 }
 
 @layer base {
   html {
     font-family: var(--font-sans);
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
     scrollbar-width: thin;
-    scrollbar-color: #cbd5e1 #f4f6fb;
+    scrollbar-color: #cfc8bc #faf8f5;
   }
 
   *::-webkit-scrollbar {
@@ -30,32 +34,100 @@
   }
 
   *::-webkit-scrollbar-track {
-    background: #f4f6fb;
+    background: #faf8f5;
   }
 
   *::-webkit-scrollbar-thumb {
-    background-color: #cbd5e1;
+    background-color: #cfc8bc;
     border-radius: 9999px;
-    border: 2px solid #f4f6fb;
+    border: 2px solid #faf8f5;
     transition: background-color 150ms ease;
   }
 
   *::-webkit-scrollbar-thumb:hover {
-    background-color: #2563eb;
+    background-color: #0f766e;
   }
 
   *::-webkit-scrollbar-corner {
-    background: #f4f6fb;
+    background: #faf8f5;
   }
 
-  input[type="range"] {
-    accent-color: #2563eb;
+  /* Custom editorial range sliders across Chromium & Firefox */
+  input[type="range"].ledger-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 6px;
+    border-radius: 9999px;
+    background: #e5dfd3;
+    outline: none;
+    cursor: pointer;
+    accent-color: #0f766e;
   }
+
+  input[type="range"].ledger-slider::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 9999px;
+    background: transparent;
+  }
+
+  input[type="range"].ledger-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 18px;
+    height: 18px;
+    margin-top: -6px;
+    border-radius: 9999px;
+    background: #0f766e;
+    border: 2.5px solid #ffffff;
+    box-shadow: 0 1px 3px rgba(17, 28, 24, 0.28), 0 0 0 1px rgba(15, 118, 110, 0.25);
+    transition: transform 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+  }
+
+  input[type="range"].ledger-slider:hover::-webkit-slider-thumb {
+    background: #0d5c56;
+    transform: scale(1.06);
+  }
+
+  input[type="range"].ledger-slider:focus-visible::-webkit-slider-thumb {
+    box-shadow: 0 0 0 4px rgba(15, 118, 110, 0.2), 0 1px 3px rgba(17, 28, 24, 0.28);
+  }
+
+  input[type="range"].ledger-slider::-moz-range-track {
+    height: 6px;
+    border-radius: 9999px;
+    background: #e5dfd3;
+  }
+
+  input[type="range"].ledger-slider::-moz-range-progress {
+    height: 6px;
+    border-radius: 9999px;
+    background: #0f766e;
+  }
+
+  input[type="range"].ledger-slider::-moz-range-thumb {
+    width: 18px;
+    height: 18px;
+    border-radius: 9999px;
+    background: #0f766e;
+    border: 2.5px solid #ffffff;
+    box-shadow: 0 1px 3px rgba(17, 28, 24, 0.28), 0 0 0 1px rgba(15, 118, 110, 0.25);
+    transition: transform 140ms ease, background-color 140ms ease;
+  }
+
+  input[type="range"].ledger-slider:hover::-moz-range-thumb {
+    background: #0d5c56;
+    transform: scale(1.06);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 .custom-scrollbar {
   scrollbar-width: thin;
-  scrollbar-color: rgba(37, 99, 235, 0.3) transparent;
+  scrollbar-color: rgba(15, 118, 110, 0.35) transparent;
 }
 
 .stable-scrollbar {
@@ -72,14 +144,14 @@
 }
 
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  background-color: rgba(148, 163, 184, 0.5);
+  background-color: rgba(17, 28, 24, 0.2);
   border-radius: 9999px;
 }
 
 .custom-scrollbar:hover::-webkit-scrollbar-thumb {
-  background-color: rgba(37, 99, 235, 0.55);
+  background-color: rgba(15, 118, 110, 0.55);
 }
 
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background-color: #2563eb;
+  background-color: #0f766e;
 }

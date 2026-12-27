@@ -5,6 +5,9 @@ __pycache__/
 .venv/
 venv/
 .ipynb_checkpoints/
+.env
+server/.env
+client/.env*
 
 # Large raw data & SQLite database (reproducible via server/evaluation/ingest_and_sql.py)
 server/data/raw/*.csv

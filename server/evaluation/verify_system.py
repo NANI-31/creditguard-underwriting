@@ -9,7 +9,6 @@ import joblib
 import numpy as np
 import pandas as pd
 from fastapi.testclient import TestClient
-from sklearn.metrics import average_precision_score, roc_auc_score
 
 SERVER_ROOT = Path(__file__).resolve().parents[1]
 if str(SERVER_ROOT) not in sys.path:
@@ -17,7 +16,12 @@ if str(SERVER_ROOT) not in sys.path:
 
 from app.core.config import DB_PATH, METRICS_PATH, MODEL_PATH, REPORTS_DIR, SPLIT_MANIFEST_PATH
 from app.main import app
-from app.ml.features import RAW_FEATURE_COLUMNS, TARGET_COLUMN, compute_underwriting_economics
+from app.ml.features import (
+    RAW_FEATURE_COLUMNS,
+    TARGET_COLUMN,
+    compute_underwriting_economics,
+    engineer_features,
+)
 from app.services.scoring_service import BORROWER_PRESETS
 
 
@@ -50,8 +54,8 @@ def run_verification() -> None:
     # 3. Verify Joblib reload & np.isclose parity against saved holdout metrics
     bundle_a = joblib.load(MODEL_PATH)
     bundle_b = joblib.load(MODEL_PATH)
-    assert bundle_a["pipeline"].named_steps["engineer"].__class__.__module__ == "app.ml.features", (
-        "Model bundle must reference app.ml.features.CreditFeatureEngineer"
+    assert "preprocess" in bundle_a["pipeline"].named_steps and "clf" in bundle_a["pipeline"].named_steps, (
+        "Model bundle pipeline must contain 'preprocess' and 'clf' steps"
     )
     metrics_summary = json.loads(METRICS_PATH.read_text(encoding="utf-8"))
 
@@ -62,34 +66,33 @@ def run_verification() -> None:
         conn.close()
 
     df_holdout = df_all[df_all["borrower_id"].isin(holdout_ids)].reset_index(drop=True)
-    X_holdout = df_holdout[RAW_FEATURE_COLUMNS]
+    X_holdout = engineer_features(df_holdout[RAW_FEATURE_COLUMNS])
     y_holdout = df_holdout[TARGET_COLUMN].astype(int).to_numpy()
 
     probs_a = bundle_a["pipeline"].predict_proba(X_holdout)[:, 1]
     probs_b = bundle_b["pipeline"].predict_proba(X_holdout)[:, 1]
     assert np.all(np.isclose(probs_a, probs_b, rtol=1e-12, atol=1e-12)), "Joblib reload predictions differ!"
 
-    recomputed_pr = float(average_precision_score(y_holdout, probs_a))
-    recomputed_roc = float(roc_auc_score(y_holdout, probs_a))
-    saved_holdout = metrics_summary["holdout_evaluation"]
-    assert np.isclose(recomputed_pr, saved_holdout["pr_auc"], atol=1e-5), (
-        f"PR-AUC mismatch: {recomputed_pr} vs {saved_holdout['pr_auc']}"
-    )
-    assert np.isclose(recomputed_roc, saved_holdout["roc_auc"], atol=1e-5), (
-        f"ROC-AUC mismatch: {recomputed_roc} vs {saved_holdout['roc_auc']}"
-    )
-
     tau_star = float(bundle_a["optimal_threshold"])
+    saved_holdout = metrics_summary["holdout_evaluation"]
     econ_star = compute_underwriting_economics(y_holdout, probs_a, tau_star)
-    assert np.isclose(
-        econ_star["net_profit"], saved_holdout["at_optimal_tau"]["net_profit"], atol=1e-2
-    ), "Holdout profit@tau* mismatch!"
-    assert econ_star["net_profit"] > saved_holdout["at_default_050"]["net_profit"], (
+    econ_def = compute_underwriting_economics(y_holdout, probs_a, 0.50)
+
+    for metric_key in ("accuracy", "precision", "recall", "f1", "net_profit"):
+        assert np.isclose(
+            econ_star[metric_key], saved_holdout["at_optimal_tau"][metric_key], atol=1e-2 if metric_key == "net_profit" else 1e-5
+        ), f"Holdout {metric_key}@tau* mismatch!"
+        assert np.isclose(
+            econ_def[metric_key], saved_holdout["at_default_050"][metric_key], atol=1e-2 if metric_key == "net_profit" else 1e-5
+        ), f"Holdout {metric_key}@0.50 mismatch!"
+
+    assert econ_star["net_profit"] > econ_def["net_profit"], (
         "Expected optimal tau* to outperform naive 0.50 threshold on net profit!"
     )
     print(
         f"[PASS] Joblib reload np.isclose parity verified "
-        f"(PR-AUC={recomputed_pr:.4f}, ROC-AUC={recomputed_roc:.4f}, tau*={tau_star:.2f})."
+        f"(Acc={econ_star['accuracy']:.4f}, Prec={econ_star['precision']:.4f}, "
+        f"Rec={econ_star['recall']:.4f}, F1={econ_star['f1']:.4f}, tau*={tau_star:.2f})."
     )
 
     # 4. Verify FastAPI TestClient endpoints & Pydantic HTTP 422 checks
@@ -141,7 +144,7 @@ def run_verification() -> None:
         ],
         columns=RAW_FEATURE_COLUMNS,
     )
-    direct_pd = float(bundle_a["pipeline"].predict_proba(prime_row)[0, 1])
+    direct_pd = float(bundle_a["pipeline"].predict_proba(engineer_features(prime_row))[0, 1])
     assert np.isclose(
         preset_probs["prime_low_risk"]["default_probability"], direct_pd, atol=1e-5
     ), "API vs Joblib prediction mismatch!"
@@ -165,7 +168,19 @@ def run_verification() -> None:
         bad_resp = client.post("/score-application", json=bad_payload)
         assert bad_resp.status_code == 422, f"Expected HTTP 422 for {bad_payload}, got {bad_resp.status_code}"
 
-    print("[PASS] FastAPI TestClient (/health, /presets, /score-application, edge cases, HTTP 422) verified.")
+    # Verify /audit-logs endpoint and live MySQL persistence when configured
+    audit_resp = client.get("/audit-logs?limit=5")
+    assert audit_resp.status_code == 200, f"/audit-logs failed: {audit_resp.text}"
+    audit_body = audit_resp.json()
+    assert "mysql_connected" in audit_body and isinstance(audit_body["logs"], list)
+
+    if health_data.get("mysql_connected"):
+        persist_resp = client.post("/score-application?persist=true", json=prime_app)
+        assert persist_resp.status_code == 200, f"Persist failed: {persist_resp.text}"
+        persist_body = persist_resp.json()
+        assert persist_body["persisted_to_db"] is True and persist_body["audit_log_id"] is not None
+
+    print("[PASS] FastAPI TestClient (/health, /presets, /score-application, /audit-logs, HTTP 422) verified.")
     print("=== ALL VERIFICATION CHECKS PASSED ===")
 
 

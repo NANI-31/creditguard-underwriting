@@ -1,4 +1,4 @@
-"""Underwriting model loading, presets, and expected-loss scoring service."""
+"""Underwriting model loading, presets, and expected-loss scoring functions."""
 
 import json
 from pathlib import Path
@@ -6,24 +6,38 @@ from pathlib import Path
 import joblib
 import pandas as pd
 
-from app.core.config import settings
+from app.core.config import METRICS_PATH, MODEL_PATH
 from app.core.constants import (
+    DECISION_APPROVE,
+    DECISION_DECLINE,
     PRIME_MAX_PD,
     STANDARD_MAX_PD,
     SUBPRIME_MAX_PD,
-    UNIT_LOSS_FN_USD,
-    UNIT_YIELD_TN_USD,
-    RiskTier,
-    UnderwritingDecision,
+    TIER_HIGH_RISK,
+    TIER_PRIME,
+    TIER_STANDARD,
+    TIER_SUBPRIME,
+    UNIT_LOSS_FN_INR,
+    UNIT_YIELD_TN_INR,
 )
-from app.ml.features import RAW_FEATURE_COLUMNS
-from app.schemas.underwriting import BorrowerApplication, HealthResponse, ScoringResponse
+from app.ml.features import RAW_FEATURE_COLUMNS, engineer_features
+from app.schemas.underwriting import (
+    AuditLogsResponse,
+    BorrowerApplication,
+    HealthResponse,
+    ScoringResponse,
+)
+from app.services.mysql_store import (
+    fetch_recent_audit_logs,
+    log_scoring_decision,
+    ping_mysql,
+)
 
 BORROWER_PRESETS = [
     {
         "id": "prime_low_risk",
         "label": "Prime Low-Risk",
-        "description": "Low revolving utilization (12%), clean payment history, steady $9,500/mo income, manageable DTI.",
+        "description": "Low revolving utilization (12%), clean payment history, steady ₹9,500/mo income, manageable DTI.",
         "application": {
             "revolving_utilization": 0.12,
             "age": 45,
@@ -40,7 +54,7 @@ BORROWER_PRESETS = [
     {
         "id": "borderline_high_dti",
         "label": "Borderline High-DTI",
-        "description": "Elevated utilization (68%), one 30-59d late notice, higher debt ratio (0.62) on $4,200/mo income.",
+        "description": "Elevated utilization (68%), one 30-59d late notice, higher debt ratio (0.62) on ₹4,200/mo income.",
         "application": {
             "revolving_utilization": 0.68,
             "age": 33,
@@ -73,12 +87,11 @@ BORROWER_PRESETS = [
     },
 ]
 
-
 _MODEL_BUNDLE_CACHE: dict[Path, dict] = {}
 _METRICS_SUMMARY_CACHE: dict[Path, dict] = {}
 
 
-def load_model_bundle(model_path: Path = settings.model_path) -> dict:
+def load_model_bundle(model_path: Path = MODEL_PATH) -> dict:
     """Load persisted joblib underwriting bundle once per path."""
     if model_path in _MODEL_BUNDLE_CACHE:
         return _MODEL_BUNDLE_CACHE[model_path]
@@ -91,7 +104,7 @@ def load_model_bundle(model_path: Path = settings.model_path) -> dict:
     return bundle
 
 
-def load_metrics_summary(metrics_path: Path = settings.metrics_path) -> dict:
+def load_metrics_summary(metrics_path: Path = METRICS_PATH) -> dict:
     """Load holdout and CV metrics summary JSON once per path."""
     if metrics_path in _METRICS_SUMMARY_CACHE:
         return _METRICS_SUMMARY_CACHE[metrics_path]
@@ -133,105 +146,93 @@ def build_risk_drivers(app_payload: BorrowerApplication) -> list[str]:
 def classify_risk_tier(pd_prob: float) -> str:
     """Map predicted default probability into discrete underwriting risk tier."""
     if pd_prob < PRIME_MAX_PD:
-        return RiskTier.PRIME.value
+        return TIER_PRIME
     if pd_prob < STANDARD_MAX_PD:
-        return RiskTier.STANDARD.value
+        return TIER_STANDARD
     if pd_prob < SUBPRIME_MAX_PD:
-        return RiskTier.SUBPRIME.value
-    return RiskTier.HIGH_RISK.value
+        return TIER_SUBPRIME
+    return TIER_HIGH_RISK
 
 
-class ScoringService:
-    """Service layer encapsulating underwriting model inference and policy economics."""
-
-    def __init__(
-        self,
-        model_path: Path = settings.model_path,
-        metrics_path: Path = settings.metrics_path,
-    ) -> None:
-        self._model_path = model_path
-        self._metrics_path = metrics_path
-
-    def get_health_status(self) -> HealthResponse:
-        """Return service health metadata from loaded model bundle."""
-        bundle = load_model_bundle(self._model_path)
-        return HealthResponse(
-            status="ok",
-            model_loaded=True,
-            model_name=str(bundle["model_name"]),
-            optimal_threshold=float(bundle["optimal_threshold"]),
-        )
-
-    def get_presets_payload(self) -> dict:
-        """Return borrower simulation presets, optimal policy threshold, and benchmark metrics."""
-        bundle = load_model_bundle(self._model_path)
-        metrics = load_metrics_summary(self._metrics_path)
-        return {
-            "presets": BORROWER_PRESETS,
-            "optimal_threshold": float(bundle["optimal_threshold"]),
-            "model_name": str(bundle["model_name"]),
-            "unit_economics": bundle.get("unit_economics", {}),
-            "metrics_summary": metrics,
-        }
-
-    def score_borrower_application(self, payload: BorrowerApplication) -> ScoringResponse:
-        """Score a validated borrower application and compute expected underwriting economics."""
-        bundle = load_model_bundle(self._model_path)
-        pipeline = bundle["pipeline"]
-        optimal_tau = float(bundle["optimal_threshold"])
-        tau = float(payload.threshold_tau) if payload.threshold_tau is not None else optimal_tau
-
-        row = {
-            "RevolvingUtilizationOfUnsecuredLines": payload.revolving_utilization,
-            "age": payload.age,
-            "NumberOfTime30-59DaysPastDueNotWorse": payload.past_due_30_59,
-            "DebtRatio": payload.debt_ratio,
-            "MonthlyIncome": payload.monthly_income,
-            "NumberOfOpenCreditLinesAndLoans": payload.open_credit_lines,
-            "NumberOfTimes90DaysLate": payload.past_due_90_plus,
-            "NumberRealEstateLoansOrLines": payload.real_estate_loans,
-            "NumberOfTime60-89DaysPastDueNotWorse": payload.past_due_60_89,
-            "NumberOfDependents": payload.dependents,
-        }
-        input_df = pd.DataFrame([row], columns=RAW_FEATURE_COLUMNS)
-        pd_prob = float(pipeline.predict_proba(input_df)[0, 1])
-
-        decision = (
-            UnderwritingDecision.DECLINE.value
-            if pd_prob >= tau
-            else UnderwritingDecision.APPROVE.value
-        )
-        expected_yield = (1.0 - pd_prob) * UNIT_YIELD_TN_USD
-        expected_loss = pd_prob * UNIT_LOSS_FN_USD
-        expected_profit = expected_yield - expected_loss
-
-        return ScoringResponse(
-            default_probability=round(pd_prob, 6),
-            threshold_used=round(tau, 4),
-            optimal_threshold=round(optimal_tau, 4),
-            decision=decision,
-            risk_tier=classify_risk_tier(pd_prob),
-            expected_profit_usd=round(expected_profit, 2),
-            expected_loss_usd=round(expected_loss, 2),
-            expected_yield_usd=round(expected_yield, 2),
-            model_name=str(bundle["model_name"]),
-            key_risk_drivers=build_risk_drivers(payload),
-        )
+def get_health_status(model_path: Path = MODEL_PATH) -> HealthResponse:
+    """Return service health metadata from loaded model bundle."""
+    bundle = load_model_bundle(model_path)
+    return HealthResponse(
+        status="ok",
+        model_loaded=True,
+        model_name=str(bundle["model_name"]),
+        optimal_threshold=float(bundle["optimal_threshold"]),
+        mysql_connected=ping_mysql(),
+    )
 
 
-_default_service = ScoringService()
+def get_presets_payload(
+    model_path: Path = MODEL_PATH,
+    metrics_path: Path = METRICS_PATH,
+) -> dict:
+    """Return borrower simulation presets, optimal policy threshold, and benchmark metrics."""
+    bundle = load_model_bundle(model_path)
+    metrics = load_metrics_summary(metrics_path)
+    return {
+        "presets": BORROWER_PRESETS,
+        "optimal_threshold": float(bundle["optimal_threshold"]),
+        "model_name": str(bundle["model_name"]),
+        "unit_economics": bundle.get("unit_economics", {}),
+        "metrics_summary": metrics,
+    }
 
 
-def get_health_status() -> HealthResponse:
-    """Return service health metadata using the default ScoringService."""
-    return _default_service.get_health_status()
+def score_borrower_application(
+    payload: BorrowerApplication,
+    persist: bool = False,
+    model_path: Path = MODEL_PATH,
+) -> ScoringResponse:
+    """Score a validated borrower application and compute expected underwriting economics."""
+    bundle = load_model_bundle(model_path)
+    pipeline = bundle["pipeline"]
+    optimal_tau = float(bundle["optimal_threshold"])
+    tau = float(payload.threshold_tau) if payload.threshold_tau is not None else optimal_tau
+
+    row = {
+        "RevolvingUtilizationOfUnsecuredLines": payload.revolving_utilization,
+        "age": payload.age,
+        "NumberOfTime30-59DaysPastDueNotWorse": payload.past_due_30_59,
+        "DebtRatio": payload.debt_ratio,
+        "MonthlyIncome": payload.monthly_income,
+        "NumberOfOpenCreditLinesAndLoans": payload.open_credit_lines,
+        "NumberOfTimes90DaysLate": payload.past_due_90_plus,
+        "NumberRealEstateLoansOrLines": payload.real_estate_loans,
+        "NumberOfTime60-89DaysPastDueNotWorse": payload.past_due_60_89,
+        "NumberOfDependents": payload.dependents,
+    }
+    raw_df = pd.DataFrame([row], columns=RAW_FEATURE_COLUMNS)
+    input_df = engineer_features(raw_df)
+    pd_prob = float(pipeline.predict_proba(input_df)[0, 1])
+
+    decision = DECISION_DECLINE if pd_prob >= tau else DECISION_APPROVE
+    expected_yield = (1.0 - pd_prob) * UNIT_YIELD_TN_INR
+    expected_loss = pd_prob * UNIT_LOSS_FN_INR
+    expected_profit = expected_yield - expected_loss
+
+    response = ScoringResponse(
+        default_probability=round(pd_prob, 6),
+        threshold_used=round(tau, 4),
+        optimal_threshold=round(optimal_tau, 4),
+        decision=decision,
+        risk_tier=classify_risk_tier(pd_prob),
+        expected_profit_inr=round(expected_profit, 2),
+        expected_loss_inr=round(expected_loss, 2),
+        expected_yield_inr=round(expected_yield, 2),
+        model_name=str(bundle["model_name"]),
+        key_risk_drivers=build_risk_drivers(payload),
+    )
+    if persist:
+        persisted, row_id = log_scoring_decision(payload, response)
+        response.persisted_to_db = persisted
+        response.audit_log_id = row_id
+    return response
 
 
-def get_presets_payload() -> dict:
-    """Return presets and benchmark metrics using the default ScoringService."""
-    return _default_service.get_presets_payload()
-
-
-def score_borrower_application(payload: BorrowerApplication) -> ScoringResponse:
-    """Score a borrower application using the default ScoringService."""
-    return _default_service.score_borrower_application(payload)
+def get_audit_logs(limit: int = 15) -> AuditLogsResponse:
+    """Fetch recent underwriting decisions stored in TiDB/MySQL."""
+    return AuditLogsResponse(**fetch_recent_audit_logs(limit=limit))

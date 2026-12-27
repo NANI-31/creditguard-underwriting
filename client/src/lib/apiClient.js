@@ -38,8 +38,8 @@ function estimateOfflineRisk(application, thresholdTau) {
   else if (pd >= 0.15) riskTier = "SUBPRIME";
   else if (pd >= 0.06) riskTier = "STANDARD";
 
-  const unitYield = offlineBundle.unit_economics?.unit_yield_tn_usd ?? 1200;
-  const unitLoss = offlineBundle.unit_economics?.unit_loss_fn_usd ?? 5000;
+  const unitYield = offlineBundle.unit_economics?.unit_yield_tn_inr ?? 12000;
+  const unitLoss = offlineBundle.unit_economics?.unit_loss_fn_inr ?? 50000;
   const expectedYield = (1 - pd) * unitYield;
   const expectedLoss = pd * unitLoss;
   const expectedProfit = expectedYield - expectedLoss;
@@ -57,12 +57,12 @@ function estimateOfflineRisk(application, thresholdTau) {
   return {
     default_probability: Number(pd.toFixed(6)),
     threshold_used: Number(tau.toFixed(4)),
-    optimal_threshold: Number(offlineBundle.optimal_threshold ?? 0.17),
+    optimal_threshold: Number(offlineBundle.optimal_threshold ?? 0.2),
     decision,
     risk_tier: riskTier,
-    expected_profit_usd: Number(expectedProfit.toFixed(2)),
-    expected_loss_usd: Number(expectedLoss.toFixed(2)),
-    expected_yield_usd: Number(expectedYield.toFixed(2)),
+    expected_profit_inr: Number(expectedProfit.toFixed(2)),
+    expected_loss_inr: Number(expectedLoss.toFixed(2)),
+    expected_yield_inr: Number(expectedYield.toFixed(2)),
     model_name: `${offlineBundle.model_name} (Offline Fallback)`,
     key_risk_drivers: drivers.slice(0, 4),
     source: "offline",
@@ -89,18 +89,35 @@ export async function fetchPresetsAndMetrics() {
   }
 }
 
-export async function scoreBorrowerApplication(application, thresholdTau) {
+export async function scoreBorrowerApplication(application, thresholdTau, persist = false) {
   const payload = {
     ...application,
     threshold_tau: thresholdTau,
   };
   try {
-    const res = await apiClient.post("/score-application", payload);
+    const res = await apiClient.post("/score-application", payload, {
+      params: { persist },
+    });
     return {
       ...res.data,
       source: "api",
     };
   } catch {
     return estimateOfflineRisk(application, thresholdTau);
+  }
+}
+
+export async function fetchAuditLogs(limit = 12) {
+  try {
+    const res = await apiClient.get("/audit-logs", { params: { limit } });
+    return res.data;
+  } catch {
+    return {
+      mysql_connected: false,
+      db_backend: "offline",
+      database: "creditguard",
+      total_logged: 0,
+      logs: [],
+    };
   }
 }
